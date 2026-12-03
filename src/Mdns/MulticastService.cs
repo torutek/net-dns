@@ -31,6 +31,8 @@ public class MulticastService : IMulticastService
     private readonly ILogger<MulticastService>? _logger;
     private int _maxPacketSize;
 
+    private readonly SemaphoreSlim _networkDiscoveryLock = new(1);
+
     /// <summary>
     /// When this bit is set in a question, it indicates that the querier is willing to accept unicast replies in response to this specific query,
     /// as well as the usual multicast responses.
@@ -269,6 +271,8 @@ public class MulticastService : IMulticastService
 
         _knownNics.Clear();
 
+        NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
+
         await FindNetworkInterfaces(cancellationToken);
     }
 
@@ -284,19 +288,23 @@ public class MulticastService : IMulticastService
         QueryReceived = null;
         AnswerReceived = null;
         NetworkInterfaceDiscovered = null;
-        if (OperatingSystem.IsWindows())
-        {
-            NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
-        }
+
+        NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
+
         // Stop current UDP listener
         _client?.Dispose();
         _client = null;
     }
 
-    private void OnNetworkAddressChanged(object? sender, EventArgs e) => _ = FindNetworkInterfaces(CancellationToken.None);
+    private void OnNetworkAddressChanged(object? sender, EventArgs e)
+    {
+        _ = FindNetworkInterfaces(CancellationToken.None);
+    }
 
     private async Task FindNetworkInterfaces(CancellationToken cancellationToken)
     {
+        await _networkDiscoveryLock.WaitAsync(cancellationToken);
+
         _logger?.FindingNetworkInterfaces();
 
         try
@@ -355,6 +363,10 @@ public class MulticastService : IMulticastService
         catch (Exception e)
         {
             _logger?.FindNicsFailed(e);
+        }
+        finally
+        {
+            _networkDiscoveryLock.Release();
         }
     }
 
