@@ -30,6 +30,7 @@ internal class MulticastClient : IDisposable
 
     private readonly List<UdpClient> _receivers;
     private readonly ConcurrentDictionary<IPAddress, UdpClient> _senders = new();
+    private bool _isRunning = false;
 
     public Func<UdpReceiveResult, Task>? MessageReceived { get; set; }
 
@@ -95,8 +96,9 @@ internal class MulticastClient : IDisposable
 
                 _receivers.Add(sender);
                 _logger?.WillSendVia(localEndpoint);
-                if (!_senders.TryAdd(address, sender)) // Should not fail
+                if (!_senders.TryAdd(address, sender))
                 {
+                    // Should not fail
                     sender.Dispose();
                 }
             }
@@ -117,6 +119,8 @@ internal class MulticastClient : IDisposable
         {
             _ = Listen(r, cancellationToken);
         }
+
+        _isRunning = true;
     }
 
     public async Task SendAsync(byte[] message)
@@ -160,6 +164,10 @@ internal class MulticastClient : IDisposable
         {
             //Ignore
         }
+        catch (Exception) when (!_isRunning)
+        {
+            //Ignore when shutting down
+        }
         catch (Exception ex)
         {
             _logger?.ReceiverFailure(ex);
@@ -187,6 +195,7 @@ internal class MulticastClient : IDisposable
 
         if (disposing)
         {
+            _isRunning = false;
             MessageReceived = null;
 
             foreach (var receiver in _receivers)
